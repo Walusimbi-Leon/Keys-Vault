@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Offline, open-source password &amp; passkey vault for Android</strong><br/>
-  Developed &amp; maintained by <strong>SGSS</strong> · Package ID: <code>org.sgss.keysvault</code>
+  Developed &amp; maintained by <strong>SGSS</strong>
 </p>
 
 ---
@@ -49,7 +49,6 @@ Whether you are securing personal logins, banking credentials, recovery codes, S
 | Property | Value |
 |---|---|
 | App Name | **Keys Vault** |
-| Android Package ID | `org.sgss.keysvault` |
 | Minimum Android Version | Android 4.4 KitKat (API 19) |
 | Target / Compile SDK | Android 16 (API 36) |
 | Supported Database Formats | KeePass `.kdb`, `.kdbx` 3.1, `.kdbx` 4.x |
@@ -58,7 +57,7 @@ Whether you are securing personal logins, banking credentials, recovery codes, S
 
 ## Downloading & Installing
 
-Download the latest signed APK directly from the **[Releases](https://github.com/English-Hub1/Keys-Vault/releases)** page of this repository.
+Download the latest signed APK directly from the **[Releases](https://github.com/Walusimbi-Leon/Keys-Vault/releases)** page of this repository.
 
 Every release APK is built automatically via GitHub Actions and signed with the permanent **Keys Vault** release keystore so future updates install smoothly over previous versions without losing local app settings or unlocked biometric preferences.
 

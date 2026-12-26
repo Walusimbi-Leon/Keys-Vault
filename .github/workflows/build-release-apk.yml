@@ -1,0 +1,140 @@
+name: Build & Release Keys Vault APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_date:
+        description: "Optional release date override (YYYY.M.D)"
+        required: false
+        type: string
+      repo_display_name:
+        description: "Display name used in release filename"
+        required: false
+        default: "Keys-Vault"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Android SDK Platform 36 is installed
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode and verify permanent release keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ] || [ -z "$SIGNING_STORE_PASSWORD" ] || [ -z "$SIGNING_KEY_ALIAS" ] || [ -z "$SIGNING_KEY_PASSWORD" ]; then
+            echo "::error::Missing one or more permanent signing secrets (SIGNING_KEYSTORE_BASE64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS, SIGNING_KEY_PASSWORD)."
+            exit 1
+          fi
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/app/release-keystore.p12"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          keytool -list -v \
+            -storetype PKCS12 \
+            -keystore "$KEYSTORE_PATH" \
+            -alias "$SIGNING_KEY_ALIAS" \
+            -storepass "$SIGNING_STORE_PASSWORD" \
+            | grep -E "Alias name:|Valid from:|SHA256:"
+          echo "SIGNING_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build signed Libre release APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleLibreRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature and stage release artifact
+        run: |
+          set -euo pipefail
+          APK_SRC=$(find app/build/outputs/apk/libre/release -maxdepth 1 -name "*.apk" | head -n 1)
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "::error::Release APK not found!"
+            ls -laR app/build/outputs/apk || true
+            exit 1
+          fi
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK_SRC"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name "aapt" | sort -V | tail -n 1)
+          "$AAPT" dump badging "$APK_SRC" | grep -E "^package:|^application-label:"
+
+          RELEASE_DATE="${{ inputs.release_date }}"
+          if [ -z "$RELEASE_DATE" ]; then
+            RELEASE_DATE=$(date -u "+%Y.%-m.%-d")
+          fi
+          DISPLAY_NAME="${{ inputs.repo_display_name }}"
+          if [ -z "$DISPLAY_NAME" ]; then
+            DISPLAY_NAME="Keys-Vault"
+          fi
+
+          TAG="Version-${RELEASE_DATE}"
+          ASSET_NAME="${DISPLAY_NAME}-${TAG}.apk"
+          mkdir -p release-artifacts
+          cp "$APK_SRC" "release-artifacts/${ASSET_NAME}"
+          ls -lh "release-artifacts/${ASSET_NAME}"
+
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "RELEASE_NAME=${DISPLAY_NAME} ${TAG}" >> "$GITHUB_ENV"
+          echo "ASSET_PATH=release-artifacts/${ASSET_NAME}" >> "$GITHUB_ENV"
+
+      - name: Remove temporary keystore
+        if: always()
+        run: |
+          rm -f "$GITHUB_WORKSPACE/app/release-keystore.p12"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_NAME }}
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          body: |
+            ## Keys Vault (${{ env.RELEASE_TAG }})
+
+            Signed offline Android release APK (`org.sgss.keysvault`).
+
+            ### Highlights
+            - 100% offline password & passkey vault compatible with KeePass `.kdb` / `.kdbx` (3.1 & 4.x)
+            - AES-256, Twofish & ChaCha20 encryption with Argon2d / Argon2id / AES-KDF
+            - Biometric & hardware key unlock, Autofill, Passkeys, Magikeyboard, and TOTP/HOTP
+            - Signed with the permanent Keys Vault release keystore for seamless future updates
+
+            ### Connect & Support SGSS
+            - Donate / Support Developer: https://donate-to-sgss.pages.dev/
+            - Amazon Author Page: https://www.amazon.com/author/walusimbileon
+            - GitHub: https://www.github.com/Walusimbi-Leon
+            - LinkedIn: https://www.linkedin.com/in/walusimbileon
+            - SGSS on LinkedIn: https://www.linkedin.com/company/sgss-org
+            - Discord: https://discord.gg/sRdgEJmDwp
+            - Email: walusimbileon2@gmail.com
+          files: ${{ env.ASSET_PATH }}
